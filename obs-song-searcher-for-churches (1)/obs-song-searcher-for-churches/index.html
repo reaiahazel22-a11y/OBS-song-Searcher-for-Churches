@@ -1,0 +1,616 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS Song Searcher for Churches</title>
+<style>
+  :root { --bg:#0a2328; --panel:#10343b; --line:#1d5560; --text:#e6faf7; --muted:#8fc2c0; --accent:#14a3a8; --mint:#8ff0d8; --sel:#17707a; --ink:#06262b; }
+  html { color-scheme:dark; scrollbar-color:#1d5560 #082126; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; }
+  body { background:linear-gradient(180deg,#0a2328,#0d343b) fixed; color:var(--text); font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif; }
+  body.output { background:transparent; overflow:hidden; }
+  body.output #ctl, body.output #tabs, body.output #pvwrap { display:none !important; }
+  body.control #outwrap { display:none; }
+
+  /* shared screen renderer */
+  .screen { position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  .screen .txt { width:100%; padding:4%; white-space:pre-wrap; line-height:1.25; font-weight:600; text-align:center; word-break:break-word; }
+  .screen .ttl { position:absolute; left:0; right:0; bottom:2%; text-align:center; opacity:.7; }
+  #outwrap { position:fixed; inset:0; }
+
+  /* controls */
+  input,select,textarea,button { background:#082126; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 9px; font:inherit; }
+  input[type=color] { padding:0; width:36px; height:30px; }
+  input[type=range] { padding:0; }
+  input[type=text], .grow { flex:1; min-width:0; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--mint); }
+  button.primary { background:linear-gradient(135deg,var(--accent),#1fc9b3); border-color:var(--accent); color:var(--ink); font-weight:600; }
+  button.on { background:#c0392b; border-color:#c0392b; color:#fff; }
+  label { color:var(--muted); font-size:12px; }
+  h2 { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin:14px 0 8px; }
+  .row { display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap; align-items:center; }
+  .hint { color:var(--muted); font-size:12px; }
+  .grid2 { display:grid; grid-template-columns:auto 1fr; gap:6px 10px; align-items:center; margin-top:8px; }
+
+  #tabs { display:flex; gap:4px; padding:6px 8px; position:sticky; top:0; background:var(--bg); z-index:5; align-items:center; }
+  #tabs button { flex:1; padding:7px 4px; }
+  #tabs button.act { background:var(--mint); border-color:var(--mint); color:var(--ink); font-weight:600; }
+  #minitag { font-size:11px; padding:3px 8px; border-radius:4px; background:#1d5560; }
+  #minitag.live { background:#c0392b; color:#fff; }
+
+  #pvwrap { display:none; max-width:420px; margin:0 auto; padding:0 8px 8px; }
+  body[data-tab=slides] #pvwrap, body[data-tab=style] #pvwrap { display:block; }
+  #pv { aspect-ratio:16/9; width:100%; border:1px solid var(--line); border-radius:6px; overflow:hidden;
+        background-image:linear-gradient(45deg,#222 25%,transparent 25%),linear-gradient(-45deg,#222 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#222 75%),linear-gradient(-45deg,transparent 75%,#222 75%);
+        background-size:16px 16px; background-position:0 0,0 8px,8px -8px,-8px 0; background-color:#333; }
+
+  #ctl { max-width:900px; margin:0 auto; padding:8px; }
+  #credit { text-align:center; color:var(--muted); font-size:11px; padding:14px 8px 18px; opacity:.85; }
+  #credit::first-line { color:var(--mint); }
+  body.output #credit { display:none !important; }
+  section { display:none; }
+  body[data-tab=songs] #sec-songs, body[data-tab=slides] #sec-slides, body[data-tab=edit] #sec-edit, body[data-tab=style] #sec-style { display:block; }
+
+  /* song table (Title | Author | Copyright) */
+  #tablewrap { max-height:46vh; min-height:140px; overflow:auto; border:1px solid var(--line); border-radius:4px; background:var(--panel); margin-bottom:8px; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th { position:sticky; top:0; background:#0d3a42; text-align:left; font-weight:500; color:var(--mint); padding:6px 8px; border-right:1px solid var(--line); border-bottom:1px solid var(--line); cursor:pointer; user-select:none; }
+  th:last-child { border-right:0; }
+  td { padding:6px 8px; border-right:1px solid #174750; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
+  td:last-child { border-right:0; }
+  tbody tr:hover { background:#143f47; }
+  tbody tr.sel { background:var(--sel); }
+
+  /* stanzas */
+  #slides { list-style:none; margin:0; padding:0; }
+  #slides li { border:1px solid var(--line); border-radius:6px; padding:9px 11px; margin-bottom:6px; cursor:pointer; white-space:pre-wrap; background:var(--panel); }
+  #slides li:hover { border-color:var(--mint); }
+  #slides li.active { border-color:#e74c3c; box-shadow:0 0 0 1px #e74c3c inset; }
+  #slides .lb { display:block; color:var(--mint); font-size:11px; text-transform:uppercase; margin-bottom:2px; }
+  #curtitle { font-size:16px; font-weight:600; }
+  textarea { width:100%; height:42vh; min-height:200px; resize:vertical; font-family:inherit; }
+</style>
+</head>
+<body>
+
+<nav id="tabs">
+  <button data-tab="songs">Songs</button>
+  <button data-tab="slides">Stanzas</button>
+  <button data-tab="edit">Edit</button>
+  <button data-tab="style">Style</button>
+  <span id="minitag">BLANK</span>
+</nav>
+
+<div id="pvwrap"><div id="pv"><div class="screen"><div class="txt"></div><div class="ttl"></div></div></div></div>
+
+<div id="ctl">
+
+  <!-- SONGS: library table. Click a song to open its stanzas. -->
+  <section id="sec-songs">
+    <div class="row">
+      <input id="songfilter" type="text" placeholder="Search title, author or any lyric phrase…">
+    </div>
+    <div id="tablewrap">
+      <table id="songtable">
+        <thead><tr><th data-k="title">Title</th><th data-k="author">Author</th><th data-k="copyright">Copyright</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="row">
+      <span class="hint" id="songcount"></span><span class="hint" id="savedtag"></span>
+    </div>
+    <div class="row">
+      <button id="newsong">New</button>
+      <button id="editsong">Edit</button>
+      <button id="delsong">Delete</button>
+      <button id="libexp">Backup</button>
+      <button id="libimp">Restore</button>
+    </div>
+    <input id="libfile" type="file" accept=".json,application/json" hidden>
+
+    <h2>Add a song from a phrase</h2>
+    <div class="row">
+      <input id="phrase" type="text" placeholder="Type any line you remember…">
+      <button id="fgoogle" class="primary">Search Google</button>
+    </div>
+    <div class="row"><button id="pastenew" class="primary grow">📋 Save lyrics from clipboard as a new song</button></div>
+    <div class="hint">Search, open the lyrics page, copy the lyrics, then click the button above. The song is saved to your library and opens its stanzas.</div>
+  </section>
+
+  <!-- STANZAS: choose which stanza goes on screen -->
+  <section id="sec-slides">
+    <div class="row">
+      <button id="back">← Songs</button>
+      <button id="editbtn">Edit</button>
+      <div style="flex:1"></div>
+    </div>
+    <div id="curtitle"></div>
+    <div class="hint" id="curmeta" style="margin-bottom:8px"></div>
+    <div class="row">
+      <button id="prev">◀ Prev</button>
+      <button id="next" class="primary">Next ▶</button>
+      <button id="blank">Blank (B)</button>
+    </div>
+    <div class="hint" style="margin-bottom:8px">Click a stanza to put it on screen. Keys: → / Space next · ← previous · B blank</div>
+    <ul id="slides"></ul>
+  </section>
+
+  <!-- EDIT: title, author, copyright, lyrics -->
+  <section id="sec-edit">
+    <div class="row"><button id="done" class="primary">✓ Done — back to stanzas</button><span class="hint" id="savedtag2"></span></div>
+    <div class="grid2">
+      <label>Title</label><input id="title" type="text">
+      <label>Author</label><input id="author" type="text">
+      <label>Copyright</label><input id="copyright" type="text">
+      <label>Lines per slide</label><input id="lps" type="number" min="0" max="12" value="0" style="width:70px">
+    </div>
+    <div class="hint" style="margin:4px 0 8px">0 = split into stanzas on blank lines. A line like [Chorus] labels the stanza below it.</div>
+    <textarea id="lyr" placeholder="Type or paste lyrics you have the right to display.&#10;A blank line starts a new stanza."></textarea>
+    <div class="hint">Only show lyrics you own, that are public domain, or that you're licensed to display. Everything saves as you type.</div>
+  </section>
+
+  <!-- STYLE -->
+  <section id="sec-style">
+    <h2>Themes</h2>
+    <div class="row"><select id="themesel" class="grow"></select><button id="themedel">Delete</button></div>
+    <div class="row"><input id="themename" type="text" placeholder="Theme name"><button id="themesave">Save current</button></div>
+    <div class="row">
+      <button id="themeimp">Import theme…</button>
+      <button id="themeexp">Export</button>
+      <button id="bgimp">Background image…</button>
+      <button id="bgclear">Clear bg</button>
+    </div>
+    <input id="themefile" type="file" accept=".json,.lptheme,application/json" multiple hidden>
+    <input id="bgfile" type="file" accept="image/*" hidden>
+    <div class="hint" id="themehint">Import .json theme files, or use a background image (resized automatically).</div>
+    <h2>Text</h2>
+    <div class="grid2">
+      <label>Max size</label><input id="st-size" type="range" min="3" max="20" step="0.5">
+      <label>Font</label>
+      <select id="st-font">
+        <option>Arial, sans-serif</option><option>Verdana, sans-serif</option><option>Trebuchet MS, sans-serif</option>
+        <option>Georgia, serif</option><option>Impact, sans-serif</option><option>Courier New, monospace</option><option>system-ui, sans-serif</option>
+      </select>
+      <label>Your font</label><input id="st-fontcustom" type="text" placeholder="Any installed font, e.g. Calibri, Segoe UI">
+      <label>Text colour</label><input id="st-color" type="color">
+      <label>Background</label><div class="row" style="margin:0"><input id="st-bg" type="color"><label><input id="st-trans" type="checkbox"> transparent (OBS)</label></div>
+      <label>Align</label>
+      <select id="st-align"><option value="center">Centre</option><option value="left">Left</option><option value="right">Right</option></select>
+      <label>Options</label>
+      <div>
+        <label><input id="st-upper" type="checkbox"> UPPERCASE</label><br>
+        <label><input id="st-shadow" type="checkbox"> Outline / shadow</label><br>
+        <label><input id="st-title" type="checkbox"> Show song title</label>
+      </div>
+    </div>
+    <h2>Projector</h2>
+    <div class="row">
+      <button id="openout" class="primary">Open projector window</button>
+      <button id="copyurl">Copy output URL</button>
+    </div>
+  </section>
+</div>
+
+<footer id="credit">OBS Song Searcher for Churches · Designed by Reaiah Azel</footer>
+
+<div id="outwrap" class="screen"><div class="txt"></div><div class="ttl"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const isOut = new URLSearchParams(location.search).has('output');
+document.body.className = isOut ? 'output' : 'control';
+
+const LS = {
+  get(k, d){ try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d } catch { return d } },
+  set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } }
+};
+const ch = 'BroadcastChannel' in window ? new BroadcastChannel('lyrics-projector') : null;
+
+// ---------- shared renderer (preview + output) ----------
+function render(screen, s){
+  const st = s.style, t = screen.querySelector('.txt'), ti = screen.querySelector('.ttl');
+  screen.style.background = st.bg;
+  if (st.bgImage) { screen.style.backgroundImage = 'url(' + st.bgImage + ')'; screen.style.backgroundSize = 'cover'; screen.style.backgroundPosition = 'center'; }
+  t.style.color = st.color; t.style.fontFamily = st.font; t.style.textAlign = st.align;
+  t.style.textTransform = st.upper ? 'uppercase' : 'none';
+  t.style.textShadow = st.shadow ? '0 0 6px #000, 2px 2px 4px #000, -2px -2px 4px #000' : 'none';
+  t.textContent = s.blank ? '' : s.text;
+  ti.textContent = (!s.blank && st.showTitle) ? s.title : '';
+  ti.style.color = st.color;
+  const H = screen.clientHeight;
+  ti.style.fontSize = (H * 0.03) + 'px';
+  let fs = st.size * H / 100;
+  t.style.fontSize = fs + 'px';
+  while (fs > 10 && (t.scrollHeight > H * 0.92 || t.scrollWidth > t.clientWidth + 1)) { fs -= 2; t.style.fontSize = fs + 'px'; }
+}
+
+function publish(live){
+  try { localStorage.setItem('lp_live', JSON.stringify(live)); } catch {}
+  if (ch) ch.postMessage(live);
+}
+
+// ---------- OUTPUT MODE ----------
+if (isOut) {
+  let live = LS.get('lp_live', null);
+  const wrap = $('outwrap');
+  const draw = () => { if (live) { document.body.style.background = live.style.bg; render(wrap, live); } };
+  if (ch) ch.onmessage = e => { live = e.data; draw(); };
+  window.addEventListener('storage', e => { if (e.key === 'lp_live') { try { live = JSON.parse(e.newValue); draw(); } catch {} } });
+  window.addEventListener('resize', draw);
+  document.addEventListener('dblclick', () => {
+    if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.();
+  });
+  draw();
+}
+
+// ---------- CONTROL MODE ----------
+else {
+  const defStyle = { size:9, font:'Arial, sans-serif', color:'#ffffff', bg:'#000000', transparent:false, align:'center', upper:false, shadow:true, showTitle:false, bgImage:'' };
+  let style = { ...defStyle, ...LS.get('lp_style', {}) };
+  // Same storage keys as every earlier version, so saved songs, fonts and themes carry over.
+  // If the main copy is ever empty but a safety copy exists, recover from the safety copy.
+  const mainSongs = LS.get('lp_songs', null);
+  const bakSongs = LS.get('lp_songs_bak', null);
+  const recovered = (!mainSongs || !mainSongs.length) && bakSongs && bakSongs.length;
+  let songs = (recovered ? bakSongs : mainSongs) || [{
+    id:1, title:'Amazing Grace', author:'John Newton', copyright:'Public domain',
+    text:`[Verse 1]\nAmazing grace! How sweet the sound,\nThat saved a wretch like me!\nI once was lost, but now am found,\nWas blind, but now I see.\n\n[Verse 2]\n'Twas grace that taught my heart to fear,\nAnd grace my fears relieved;\nHow precious did that grace appear\nThe hour I first believed.`
+  }];
+  songs.forEach(s => { s.author = s.author || ''; s.copyright = s.copyright || ''; });
+  let songId = LS.get('lp_cur', songs[0].id);
+  if (!songs.some(s => s.id === songId)) songId = songs[0].id;
+  let slides = [], blank = false, liveSlide = null, lastLive = null;
+  let sortKey = 'title', sortDir = 1;
+  const pv = document.querySelector('#pv .screen');
+  const cur = () => songs.find(s => s.id === songId) || songs[0];
+
+  function flashSaved(ok){
+    ['savedtag', 'savedtag2'].forEach(id => {
+      const t = $(id); if (!t) return;
+      t.textContent = ok ? '✓ saved' : '⚠ could not save (storage full?) — use Backup';
+      clearTimeout(t._t); t._t = setTimeout(() => t.textContent = '', ok ? 1500 : 6000);
+    });
+  }
+  const saveSongs = () => {
+    // once a day, keep a safety copy of the library as it was before that day's first change
+    try {
+      const today = new Date().toDateString();
+      if (localStorage.getItem('lp_bak_day') !== today) {
+        const prev = localStorage.getItem('lp_songs');
+        if (prev && prev !== '[]') { localStorage.setItem('lp_songs_bak', prev); localStorage.setItem('lp_bak_day', today); }
+      }
+    } catch {}
+    const ok = LS.set('lp_songs', songs); LS.set('lp_cur', songId); flashSaved(ok);
+  };
+  const guessTitle = txt => {
+    const l = (txt || '').split('\n').map(x => x.trim()).find(x => x && !/^\[.+\]$/.test(x));
+    return l ? l.slice(0, 40) : 'New song';
+  };
+
+  function setTab(t){
+    document.body.dataset.tab = t;
+    document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('act', b.dataset.tab === t));
+    if (lastLive) render(pv, lastLive);
+  }
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+  function makeSlides(text, lps){
+    const out = [];
+    text.replace(/\r/g, '').split(/\n\s*\n/).forEach(block => {
+      let lines = block.split('\n').filter(l => l.trim() !== '');
+      if (!lines.length) return;
+      let label = '';
+      const m = lines[0].trim().match(/^\[(.+)\]$/);
+      if (m) { label = m[1]; lines = lines.slice(1); }
+      if (!lines.length) return;
+      if (lps > 0) {
+        for (let i = 0; i < lines.length; i += lps) out.push({ label: i === 0 ? label : '', text: lines.slice(i, i + lps).join('\n') });
+      } else out.push({ label, text: lines.join('\n') });
+    });
+    return out;
+  }
+
+  const liveIdx = () => (liveSlide && liveSlide.songId === songId) ? liveSlide.idx : -1;
+
+  function pushLive(){
+    const live = { text: liveSlide ? liveSlide.text : '', title: liveSlide ? liveSlide.title : '', blank: blank || !liveSlide,
+                   style: { ...style, bg: style.transparent ? 'transparent' : style.bg } };
+    lastLive = live; render(pv, live); publish(live);
+    const mt = $('minitag'); mt.textContent = live.blank ? 'BLANK' : 'LIVE'; mt.className = live.blank ? '' : 'live';
+    $('blank').classList.toggle('on', blank);
+  }
+
+  function drawSlides(){
+    const ul = $('slides'); ul.innerHTML = '';
+    const li0 = liveIdx();
+    slides.forEach((s, i) => {
+      const li = document.createElement('li');
+      if (i === li0 && !blank) li.className = 'active';
+      if (s.label) { const lb = document.createElement('span'); lb.className = 'lb'; lb.textContent = s.label; li.appendChild(lb); }
+      li.appendChild(document.createTextNode(s.text));
+      li.onclick = () => go(i);
+      ul.appendChild(li);
+    });
+    $('curtitle').textContent = cur().title || '(untitled)';
+    $('curmeta').textContent = [cur().author, cur().copyright].filter(Boolean).join(' · ');
+  }
+
+  function go(i){
+    if (!slides.length) return;
+    i = Math.max(0, Math.min(slides.length - 1, i));
+    liveSlide = { text: slides[i].text, title: cur().title, songId, idx: i };
+    blank = false; drawSlides(); pushLive();
+    const a = document.querySelector('#slides li.active'); a && a.scrollIntoView({ block:'nearest' });
+  }
+
+  function recompute(){
+    slides = makeSlides(cur().text, +$('lps').value || 0);
+    if (liveSlide && liveSlide.songId === songId) {            // keep live stanza in sync while editing
+      const s = slides[liveSlide.idx];
+      if (s) { liveSlide.text = s.text; liveSlide.title = cur().title; } else liveSlide = null;
+    }
+    drawSlides(); pushLive();
+  }
+
+  function drawSongList(){
+    const f = ($('songfilter').value || '').trim().toLowerCase();
+    const rows = songs
+      .filter(s => !f || [s.title, s.author, s.copyright, s.text].some(x => (x || '').toLowerCase().includes(f)))
+      .sort((a, b) => (a[sortKey] || '').toLowerCase().localeCompare((b[sortKey] || '').toLowerCase()) * sortDir);
+    const tb = $('songtable').querySelector('tbody'); tb.innerHTML = '';
+    rows.forEach(s => {
+      const tr = document.createElement('tr'); if (s.id === songId) tr.className = 'sel';
+      [s.title || '(untitled)', s.author, s.copyright].forEach(v => { const td = document.createElement('td'); td.textContent = v || ''; tr.appendChild(td); });
+      tr.onclick = () => openSong(s.id);
+      tb.appendChild(tr);
+    });
+    document.querySelectorAll('#songtable th').forEach(th => th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.k === sortKey ? (sortDir > 0 ? ' ▲' : ' ▼') : ''));
+    $('songcount').textContent = rows.length + ' of ' + songs.length + ' songs';
+  }
+  document.querySelectorAll('#songtable th').forEach(th => th.onclick = () => {
+    if (sortKey === th.dataset.k) sortDir = -sortDir; else { sortKey = th.dataset.k; sortDir = 1; }
+    drawSongList();
+  });
+
+  function loadSong(){
+    const s = cur();
+    $('title').value = s.title; $('author').value = s.author; $('copyright').value = s.copyright; $('lyr').value = s.text;
+    recompute();
+  }
+  function openSong(id){            // select a song → opens the stanza page
+    songId = id; LS.set('lp_cur', songId);
+    drawSongList(); loadSong(); setTab('slides');
+  }
+
+  // song list buttons
+  $('songfilter').oninput = drawSongList;
+  $('newsong').onclick = () => {
+    const id = Date.now(); songs.push({ id, title:'New song', author:'', copyright:'', text:'' });
+    songId = id; saveSongs(); drawSongList(); loadSong(); setTab('edit'); $('title').focus(); $('title').select();
+  };
+  $('editsong').onclick = () => setTab('edit');
+  let delArm = null;
+  $('delsong').onclick = () => {
+    const b = $('delsong');
+    if (!delArm) { b.textContent = 'Click again to delete'; delArm = setTimeout(() => { b.textContent = 'Delete'; delArm = null; }, 3000); return; }
+    clearTimeout(delArm); delArm = null; b.textContent = 'Delete';
+    if (liveSlide && liveSlide.songId === songId) liveSlide = null;
+    if (songs.length < 2) Object.assign(cur(), { title:'New song', author:'', copyright:'', text:'' });
+    else { songs = songs.filter(s => s.id !== songId); songId = songs[0].id; }
+    saveSongs(); drawSongList(); loadSong();
+  };
+
+  // stanza page buttons
+  $('back').onclick = () => setTab('songs');
+  $('editbtn').onclick = () => setTab('edit');
+  $('done').onclick = () => setTab('slides');
+  $('next').onclick = () => go(liveIdx() + 1);
+  $('prev').onclick = () => go(liveIdx() - 1);
+  $('blank').onclick = () => { blank = !blank; drawSlides(); pushLive(); };
+  document.addEventListener('keydown', e => {
+    if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+    const tab = document.body.dataset.tab;
+    if (e.key === 'b' || e.key === 'B') { blank = !blank; drawSlides(); pushLive(); return; }
+    if (tab !== 'slides' && tab !== 'style') return;
+    if (['ArrowRight','ArrowDown','PageDown',' '].includes(e.key)) { e.preventDefault(); go(liveIdx() + 1); }
+    else if (['ArrowLeft','ArrowUp','PageUp'].includes(e.key)) { e.preventDefault(); go(liveIdx() - 1); }
+  });
+
+  // editor fields (auto-save)
+  const bindField = (id, key) => $(id).oninput = e => { cur()[key] = e.target.value; saveSongs(); drawSongList(); recompute(); };
+  bindField('title', 'title'); bindField('author', 'author'); bindField('copyright', 'copyright');
+  $('lyr').oninput = e => {
+    cur().text = e.target.value;
+    if (!cur().title || cur().title === 'New song') { cur().title = guessTitle(cur().text); $('title').value = cur().title; }
+    saveSongs(); drawSongList(); recompute();
+  };
+  $('lps').value = LS.get('lp_lps', 0);
+  $('lps').oninput = () => { LS.set('lp_lps', +$('lps').value || 0); recompute(); };
+
+  // projector window
+  const outUrl = () => location.href.split('#')[0].split('?')[0] + '?output';
+  $('openout').onclick = () => window.open(outUrl(), 'lp_output', 'width=1280,height=720');
+  $('copyurl').onclick = async () => {
+    try { await navigator.clipboard.writeText(outUrl()); $('copyurl').textContent = 'Copied!'; }
+    catch { prompt('Copy this output URL:', outUrl()); }
+    setTimeout(() => $('copyurl').textContent = 'Copy output URL', 1500);
+  };
+
+  // style controls
+  const binds = [['st-size','size','v'],['st-font','font','v'],['st-color','color','v'],['st-bg','bg','v'],
+                 ['st-trans','transparent','c'],['st-align','align','v'],['st-upper','upper','c'],['st-shadow','shadow','c'],['st-title','showTitle','c']];
+  binds.forEach(([id, key, kind]) => {
+    const el = $(id);
+    if (kind === 'c') el.checked = !!style[key]; else el.value = style[key];
+    el.oninput = el.onchange = () => { style[key] = kind === 'c' ? el.checked : (key === 'size' ? +el.value : el.value); LS.set('lp_style', style); if (id === 'st-font') $('st-fontcustom').value = ''; pushLive(); };
+  });
+  // any font installed on this computer: type its name
+  $('st-fontcustom').oninput = e => {
+    const name = e.target.value.replace(/[^\p{L}\p{N} _-]/gu, '').trim().slice(0, 40);
+    if (!name) return;
+    style.font = '"' + name + '", sans-serif'; LS.set('lp_style', style);
+    const sel = $('st-font');
+    if (![...sel.options].some(o => o.value === style.font)) { const o = document.createElement('option'); o.value = o.textContent = style.font; sel.appendChild(o); }
+    sel.value = style.font; pushLive();
+  };
+  // make sure a saved font that isn't in the dropdown (from an earlier version or a theme) is kept and shown
+  syncControls();
+
+  // ---------- themes ----------
+  const BUILTIN = [
+    { name:'Classic (white on black)', style:{ color:'#ffffff', bg:'#000000', transparent:false, font:'Arial, sans-serif', align:'center', upper:false, shadow:false, size:9, bgImage:'' } },
+    { name:'Stream overlay (transparent)', style:{ color:'#ffffff', transparent:true, font:'Arial, sans-serif', align:'center', upper:false, shadow:true, size:8, bgImage:'' } },
+    { name:'Green screen', style:{ color:'#ffffff', bg:'#00b140', transparent:false, font:'Arial, sans-serif', align:'center', upper:false, shadow:true, size:9, bgImage:'' } },
+    { name:'Gold on navy', style:{ color:'#f5c542', bg:'#0b1f3a', transparent:false, font:'Georgia, serif', align:'center', upper:false, shadow:false, size:9, bgImage:'' } },
+    { name:'Karaoke caps', style:{ color:'#ffffff', bg:'#000000', transparent:false, font:'Impact, sans-serif', align:'center', upper:true, shadow:true, size:11, bgImage:'' } }
+  ];
+  let userThemes = LS.get('lp_themes', []);
+  const allThemes = () => [...BUILTIN, ...userThemes];
+  const hint = m => $('themehint').textContent = m;
+
+  function cleanStyle(s){
+    const o = {}; if (!s || typeof s !== 'object') return o;
+    const hex = /^#[0-9a-f]{6}$/i;
+    if (typeof s.size === 'number' && s.size >= 3 && s.size <= 20) o.size = s.size;
+    if (typeof s.font === 'string' && s.font.length < 80) o.font = s.font;
+    if (typeof s.color === 'string' && hex.test(s.color)) o.color = s.color;
+    if (typeof s.bg === 'string' && hex.test(s.bg)) o.bg = s.bg;
+    if (typeof s.transparent === 'boolean') o.transparent = s.transparent;
+    if (['left','center','right'].includes(s.align)) o.align = s.align;
+    ['upper','shadow','showTitle'].forEach(k => { if (typeof s[k] === 'boolean') o[k] = s[k]; });
+    if (typeof s.bgImage === 'string' && (s.bgImage === '' || /^data:image\/(png|jpeg|webp|gif);base64,/.test(s.bgImage))) o.bgImage = s.bgImage;
+    return o;
+  }
+
+  function syncControls(){
+    binds.forEach(([id, key, kind]) => {
+      const el = $(id);
+      if (kind === 'c') el.checked = !!style[key];
+      else {
+        if (id === 'st-font' && ![...el.options].some(o => o.value === style[key])) { const o = document.createElement('option'); o.value = o.textContent = style[key]; el.appendChild(o); }
+        el.value = style[key];
+      }
+    });
+  }
+
+  function drawThemes(selected){
+    const sel = $('themesel'); sel.innerHTML = '<option value="">— choose a theme —</option>';
+    allThemes().forEach((t, i) => { const o = document.createElement('option'); o.value = i; o.textContent = (i >= BUILTIN.length ? '★ ' : '') + t.name; sel.appendChild(o); });
+    if (selected !== undefined) sel.value = selected;
+  }
+
+  $('themesel').onchange = e => {
+    if (e.target.value === '') return;
+    const t = allThemes()[+e.target.value];
+    style = { ...defStyle, ...cleanStyle(t.style) };
+    LS.set('lp_style', style); syncControls(); pushLive(); hint('Applied: ' + t.name);
+  };
+  $('themesave').onclick = () => {
+    const name = $('themename').value.trim(); if (!name) { hint('Type a theme name first.'); return; }
+    userThemes.push({ name, style: { ...style } });
+    LS.set('lp_themes', userThemes); drawThemes(allThemes().length - 1); hint('Saved theme: ' + name);
+  };
+  $('themedel').onclick = () => {
+    const i = +$('themesel').value;
+    if ($('themesel').value === '' || i < BUILTIN.length) { hint('Select one of your own (★) themes to delete.'); return; }
+    userThemes.splice(i - BUILTIN.length, 1); LS.set('lp_themes', userThemes); drawThemes(); hint('Deleted.');
+  };
+  $('themeimp').onclick = () => $('themefile').click();
+  $('themefile').onchange = async e => {
+    let n = 0;
+    for (const f of e.target.files) {
+      try {
+        const j = JSON.parse(await f.text());
+        (Array.isArray(j) ? j : [j]).forEach(t => {
+          const st = cleanStyle(t && t.style ? t.style : t);
+          if (Object.keys(st).length) { userThemes.push({ name: String((t && t.name) || f.name.replace(/\.[^.]+$/, '')).slice(0, 40), style: st }); n++; }
+        });
+      } catch {}
+    }
+    LS.set('lp_themes', userThemes); drawThemes(n ? allThemes().length - 1 : undefined);
+    if (n) $('themesel').onchange({ target: $('themesel') });
+    hint(n ? 'Imported ' + n + ' theme(s) and applied the last one.' : 'No valid themes found in that file.');
+    e.target.value = '';
+  };
+  $('themeexp').onclick = () => {
+    const name = $('themename').value.trim() || 'my-theme';
+    const blob = new Blob([JSON.stringify({ name, style }, null, 2)], { type:'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = name.replace(/[^\w-]+/g, '_') + '.lptheme.json'; a.click();
+    hint('Exported. If nothing downloaded (OBS dock), open this page in Chrome to export.');
+  };
+  $('bgimp').onclick = () => $('bgfile').click();
+  $('bgfile').onchange = e => {
+    const f = e.target.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => {
+      const sc = Math.min(1, 1280 / img.width), c = document.createElement('canvas');
+      c.width = Math.round(img.width * sc); c.height = Math.round(img.height * sc);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      style.bgImage = c.toDataURL('image/jpeg', 0.8); URL.revokeObjectURL(url);
+      LS.set('lp_style', style); pushLive(); hint('Background image set. Use “Save current” to keep it in a theme.');
+    };
+    img.onerror = () => hint('Could not read that image.');
+    img.src = url; e.target.value = '';
+  };
+  $('bgclear').onclick = () => { style.bgImage = ''; LS.set('lp_style', style); pushLive(); hint('Background image cleared.'); };
+  drawThemes();
+
+  // ---------- library backup / restore ----------
+  $('libexp').onclick = () => {
+    const blob = new Blob([JSON.stringify({ app:'lyrics-projector', version:2, songs, themes:userThemes, style }, null, 2)], { type:'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'lyrics-library.json'; a.click();
+    $('savedtag').textContent = 'backup downloaded: songs, themes and your font/colours (if blocked in OBS, open this page in Chrome)';
+  };
+  $('libimp').onclick = () => $('libfile').click();
+  $('libfile').onchange = async e => {
+    try {
+      const j = JSON.parse(await e.target.files[0].text());
+      const arr = Array.isArray(j) ? j : j.songs; let n = 0;
+      arr.forEach(s => {
+        if (s && typeof s.text === 'string' && !songs.some(x => x.text === s.text)) {
+          songs.push({ id: Date.now() + n++, title: String(s.title || guessTitle(s.text)).slice(0, 80),
+                       author: String(s.author || '').slice(0, 80), copyright: String(s.copyright || '').slice(0, 120), text: s.text.slice(0, 20000) });
+        }
+      });
+      let extra = '';
+      if (!Array.isArray(j) && Array.isArray(j.themes)) {            // themes from a full backup
+        let t = 0;
+        j.themes.forEach(th => { const st = cleanStyle(th && th.style); if (Object.keys(st).length && !userThemes.some(u => u.name === th.name)) { userThemes.push({ name: String(th.name || 'Theme').slice(0, 40), style: st }); t++; } });
+        LS.set('lp_themes', userThemes); drawThemes(); if (t) extra += ', ' + t + ' theme(s)';
+      }
+      if (!Array.isArray(j) && j.style && Object.keys(cleanStyle(j.style)).length) {   // your font and colours
+        style = { ...defStyle, ...cleanStyle(j.style) }; LS.set('lp_style', style); syncControls(); pushLive(); extra += ', your font and colours';
+      }
+      saveSongs(); drawSongList(); $('savedtag').textContent = 'restored ' + n + ' song(s)' + extra;
+    } catch { alert('That is not a valid lyrics library file.'); }
+    e.target.value = '';
+  };
+
+  // ---------- phrase finder (opens search pages; you copy the lyrics yourself) ----------
+  $('fgoogle').onclick = () => { const p = $('phrase').value.trim(); if (p) window.open('https://www.google.com/search?q=' + encodeURIComponent(p + ' lyrics'), '_blank'); };
+  $('phrase').addEventListener('keydown', e => { if (e.key === 'Enter') $('fgoogle').click(); });
+  $('pastenew').onclick = async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t.trim()) return;
+      const dup = songs.find(s => s.text.trim() === t.trim());
+      if (dup) { $('songfilter').value = ''; openSong(dup.id); return; }
+      const id = Date.now();
+      songs.push({ id, title: $('phrase').value.trim() || guessTitle(t), author:'', copyright:'', text: t });
+      songId = id; $('songfilter').value = ''; saveSongs(); openSong(id);
+    } catch {
+      $('newsong').click(); $('lyr').focus();
+      alert('Clipboard access is blocked here. Click in the lyrics box and press Ctrl+V instead.');
+    }
+  };
+
+  window.addEventListener('resize', () => lastLive && render(pv, lastLive));
+  drawSongList(); loadSong(); setTab('songs');
+}
+</script>
+</body>
+</html>

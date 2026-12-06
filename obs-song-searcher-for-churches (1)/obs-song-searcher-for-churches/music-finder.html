@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OBS Song Searcher for Churches - Music Finder</title>
+<style>
+  :root { --bg:#0a2328; --panel:#10343b; --line:#1d5560; --text:#e6faf7; --muted:#8fc2c0; --accent:#14a3a8; --mint:#8ff0d8; --ink:#06262b; }
+  * { box-sizing:border-box; }
+  html { color-scheme:dark; }
+  html,body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif; }
+  body { background:linear-gradient(180deg,#0a2328,#0d343b) fixed; }
+  body.overlay { background:transparent; }
+  body.overlay #app { display:none; }
+  #app { padding:12px; max-width:760px; margin:0 auto; }
+  h1 { font-size:16px; margin:0 0 10px; }
+  .row { display:flex; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  input,select,button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px 10px; font:inherit; }
+  input { flex:1; min-width:140px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--mint); }
+  button.primary { background:linear-gradient(135deg,var(--accent),#1fc9b3); border-color:var(--accent); color:var(--ink); font-weight:600; }
+  .hint { color:var(--muted); font-size:12px; margin:4px 0 10px; }
+  .hint a { color:var(--mint); }
+  #results,#queue { list-style:none; margin:0 0 14px; padding:0; }
+  li.item { display:flex; align-items:center; gap:10px; padding:8px; border:1px solid var(--line); border-radius:6px; margin-bottom:6px; background:var(--panel); }
+  li.item img { width:40px; height:40px; border-radius:4px; object-fit:cover; background:#000; }
+  li.item .meta { flex:1; min-width:0; }
+  li.item .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  li.item .s { color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  li.item.active { border-color:var(--mint); box-shadow:0 0 0 1px var(--mint) inset; }
+  h1 { color:var(--mint); }
+  h2 { font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:14px 0 6px; }
+  #player { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:12px; }
+  #player .row { margin:0; align-items:center; }
+  input[type=range] { padding:0; min-width:100px; }
+  #status { color:var(--muted); font-size:12px; min-height:16px; }
+  /* Now-playing overlay (always visible; this is what viewers see in the stream) */
+  #np { position:fixed; left:16px; bottom:16px; display:none; align-items:center; gap:12px;
+        background:rgba(8,33,38,.85); border:1px solid #1d5560; color:#fff; padding:10px 16px 10px 10px; border-radius:12px;
+        max-width:min(520px,calc(100vw - 32px)); backdrop-filter:blur(4px); }
+  #np.show { display:flex; }
+  #np img { width:52px; height:52px; border-radius:8px; object-fit:cover; }
+  #np .nt { font-weight:600; font-size:16px; }
+  #np .na { font-size:13px; opacity:.8; }
+  #np .nl { font-size:11px; opacity:.6; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h1>OBS Song Searcher for Churches · Music</h1>
+
+  <div class="row">
+    <input id="q" placeholder="Search music (genre, mood, artist, title)…" autofocus>
+    <select id="src">
+      <option value="jamendo">Jamendo (CC music)</option>
+      <option value="archive">Internet Archive</option>
+      <option value="itunes">Worldwide (Apple catalog, 30s previews)</option>
+    </select>
+    <select id="country" title="Country catalog">
+      <option value="ke">Kenya</option>
+      <option value="tz">Tanzania</option>
+      <option value="ug">Uganda</option>
+      <option value="ng">Nigeria</option>
+      <option value="za">South Africa</option>
+      <option value="gh">Ghana</option>
+      <option value="us">United States</option>
+      <option value="gb">United Kingdom</option>
+      <option value="fr">France</option>
+      <option value="br">Brazil</option>
+      <option value="in">India</option>
+      <option value="jp">Japan</option>
+    </select>
+    <button class="primary" id="go">Search</button>
+    <button id="golyrics" title="Find lyrics for whatever is in the search box">Find lyrics</button>
+  </div>
+  <div class="row" id="keyrow">
+    <input id="key" placeholder="Jamendo client ID (free, paste once)">
+    <button id="savekey">Save</button>
+  </div>
+  <div class="hint">
+    Jamendo needs a free client ID from <a href="https://devportal.jamendo.com" target="_blank">devportal.jamendo.com</a>.
+    “Worldwide” searches the Apple Music catalog for the chosen country (30-second previews).
+    Always check each track's license before using it on a monetized stream (some CC licenses forbid commercial use).
+  </div>
+
+  <div id="player">
+    <div class="row">
+      <button id="prev">⏮</button>
+      <button id="pp" class="primary">▶</button>
+      <button id="next">⏭</button>
+      <input id="vol" type="range" min="0" max="1" step="0.01" value="0.6" style="flex:0 0 120px">
+      <button id="hide" title="Hide this panel and show only the now-playing overlay">Hide panel</button>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <div id="lyrics" class="hint"></div>
+
+  <h2>Results</h2>
+  <ul id="results"></ul>
+  <h2>Queue</h2>
+  <ul id="queue"></ul>
+  <div class="hint" style="text-align:center;margin-top:18px">OBS Song Searcher for Churches · Designed by Reaiah Azel</div>
+</div>
+
+<div id="np">
+  <img id="npimg" alt="">
+  <div>
+    <div class="nt" id="npt"></div>
+    <div class="na" id="npa"></div>
+    <div class="nl" id="npl"></div>
+  </div>
+</div>
+
+<audio id="audio" preload="none"></audio>
+
+<script>
+const $ = id => document.getElementById(id);
+const audio = $('audio');
+let queue = [], idx = -1;
+
+const store = {
+  get(k){ try { return localStorage.getItem(k) } catch { return null } },
+  set(k,v){ try { localStorage.setItem(k,v) } catch {} }
+};
+
+$('key').value = store.get('jamendoKey') || '';
+$('vol').value = store.get('vol') || 0.6;
+audio.volume = +$('vol').value;
+$('savekey').onclick = () => { store.set('jamendoKey', $('key').value.trim()); status('Saved.'); };
+$('vol').oninput = e => { audio.volume = +e.target.value; store.set('vol', e.target.value); };
+$('src').onchange = () => {
+  $('keyrow').style.display = $('src').value === 'jamendo' ? 'flex' : 'none';
+  $('country').style.display = $('src').value === 'itunes' ? '' : 'none';
+};
+
+function status(msg){ $('status').textContent = msg; }
+
+async function searchJamendo(q){
+  const key = $('key').value.trim() || store.get('jamendoKey');
+  if(!key) throw new Error('Paste your Jamendo client ID first.');
+  const u = new URL('https://api.jamendo.com/v3.0/tracks/');
+  u.search = new URLSearchParams({ client_id:key, format:'json', limit:25, search:q, audioformat:'mp32', imagesize:100, include:'licenses' });
+  const r = await fetch(u); const j = await r.json();
+  if(j.headers && j.headers.status === 'failed') throw new Error(j.headers.error_message || 'Jamendo error');
+  return j.results.map(t => ({
+    id:'j'+t.id, title:t.name, artist:t.artist_name, url:t.audio, img:t.image,
+    license: t.license_ccurl ? 'License: ' + t.license_ccurl.replace(/^https?:\/\/creativecommons.org\/licenses\//,'CC ').replace(/\/$/,'') : 'Jamendo'
+  })).filter(t => t.url);
+}
+
+async function searchArchive(q){
+  const u = new URL('https://archive.org/advancedsearch.php');
+  u.search = new URLSearchParams({ q:`(${q}) AND mediatype:audio`, rows:20, output:'json' });
+  ['identifier','title','creator'].forEach(f => u.searchParams.append('fl[]', f));
+  const r = await fetch(u); const j = await r.json();
+  return j.response.docs.map(d => ({
+    id:'a'+d.identifier, title:d.title || d.identifier,
+    artist:Array.isArray(d.creator) ? d.creator[0] : (d.creator || 'Internet Archive'),
+    ident:d.identifier, url:null,
+    img:`https://archive.org/services/img/${d.identifier}`, license:'Internet Archive (check item page for rights)'
+  }));
+}
+
+async function searchItunes(q){
+  const u = new URL('https://itunes.apple.com/search');
+  u.search = new URLSearchParams({ term:q, media:'music', entity:'song', limit:25, country:$('country').value });
+  const r = await fetch(u); const j = await r.json();
+  return j.results.filter(t => t.previewUrl).map(t => ({
+    id:'i'+t.trackId, title:t.trackName, artist:t.artistName, url:t.previewUrl,
+    img:(t.artworkUrl100 || '').replace('100x100','200x200'), license:'30-second preview · Apple Music', link:t.trackViewUrl
+  }));
+}
+
+// Lyrics: opens licensed lyrics sites (the tool does not copy or store lyric text).
+function lyricsLinks(query, track){
+  const e = encodeURIComponent(query);
+  const links = [
+    ['Genius', `https://genius.com/search?q=${e}`],
+    ['Musixmatch', `https://www.musixmatch.com/search/${e}`],
+    ['Google', `https://www.google.com/search?q=${encodeURIComponent(query + ' lyrics')}`]
+  ];
+  if(track && track.link) links.push(['Listen in full', track.link]);
+  const box = $('lyrics'); box.innerHTML = 'Lyrics for “' + query.replace(/</g,'&lt;') + '”: ';
+  links.forEach(([n,h],i) => { const a = document.createElement('a'); a.href = h; a.target = '_blank'; a.rel = 'noopener'; a.textContent = n; box.appendChild(a); if(i < links.length-1) box.appendChild(document.createTextNode(' · ')); });
+}
+$('golyrics').onclick = () => { const q = $('q').value.trim(); if(q) lyricsLinks(q); };
+
+// Archive items need a second call to find an actual audio file
+async function resolveArchive(t){
+  if(t.url) return t.url;
+  const r = await fetch(`https://archive.org/metadata/${t.ident}`); const j = await r.json();
+  const f = (j.files || []).find(f => /\.mp3$/i.test(f.name)) || (j.files || []).find(f => /\.(ogg|m4a|flac)$/i.test(f.name));
+  if(!f) throw new Error('No playable audio file in that item.');
+  t.url = `https://archive.org/download/${t.ident}/${encodeURIComponent(f.name)}`;
+  return t.url;
+}
+
+function li(t, buttons){
+  const el = document.createElement('li'); el.className = 'item';
+  el.innerHTML = `<img src="${t.img || ''}" alt=""><div class="meta"><div class="t"></div><div class="s"></div></div>`;
+  el.querySelector('.t').textContent = t.title;
+  el.querySelector('.s').textContent = t.artist;
+  buttons.forEach(([label, fn]) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; el.appendChild(b); });
+  return el;
+}
+
+function renderResults(list){
+  const ul = $('results'); ul.innerHTML = '';
+  if(!list.length){ ul.innerHTML = '<li class="hint">No results.</li>'; return; }
+  list.forEach(t => ul.appendChild(li(t, [
+    ['Play', () => { queue.push(t); renderQueue(); playAt(queue.length - 1); }],
+    ['+ Queue', () => { queue.push(t); renderQueue(); if(idx < 0) playAt(0); }],
+    ['Lyrics', () => lyricsLinks(t.title + ' ' + t.artist, t)]
+  ])));
+}
+
+function renderQueue(){
+  const ul = $('queue'); ul.innerHTML = '';
+  queue.forEach((t, i) => {
+    const el = li(t, [['✕', () => { queue.splice(i,1); if(i < idx) idx--; else if(i === idx){ idx--; } renderQueue(); }]]);
+    if(i === idx) el.classList.add('active');
+    el.querySelector('.meta').onclick = () => playAt(i);
+    ul.appendChild(el);
+  });
+}
+
+async function playAt(i){
+  if(i < 0 || i >= queue.length) return;
+  idx = i; const t = queue[i]; renderQueue();
+  try {
+    status('Loading…');
+    audio.src = await resolveArchive(t);
+    await audio.play();
+    status('Playing: ' + t.title);
+    showNP(t);
+  } catch(e){ status('Could not play: ' + e.message); }
+}
+
+function showNP(t){
+  $('npt').textContent = t.title; $('npa').textContent = t.artist; $('npl').textContent = t.license || '';
+  $('npimg').src = t.img || ''; $('npimg').style.display = t.img ? '' : 'none';
+  $('np').classList.add('show');
+}
+
+$('go').onclick = async () => {
+  const q = $('q').value.trim(); if(!q) return;
+  status('Searching…'); $('results').innerHTML = '';
+  try {
+    const s = $('src').value;
+    const list = s === 'jamendo' ? await searchJamendo(q) : s === 'itunes' ? await searchItunes(q) : await searchArchive(q);
+    renderResults(list); status(list.length + ' results');
+  } catch(e){ status('Search failed: ' + e.message); }
+};
+$('q').addEventListener('keydown', e => { if(e.key === 'Enter') $('go').click(); });
+
+$('pp').onclick = () => { if(!audio.src) return; audio.paused ? audio.play() : audio.pause(); };
+audio.onplay = () => $('pp').textContent = '⏸';
+audio.onpause = () => $('pp').textContent = '▶';
+audio.onended = () => playAt(idx + 1);
+audio.onerror = () => { status('Track failed to load, skipping…'); setTimeout(() => playAt(idx + 1), 800); };
+$('next').onclick = () => playAt(idx + 1);
+$('prev').onclick = () => playAt(idx - 1);
+
+// Overlay-only mode: hides the panel so the stream shows only the now-playing card.
+// Double-click anywhere on the page (via Interact) to bring the panel back.
+$('hide').onclick = () => document.body.classList.add('overlay');
+document.addEventListener('dblclick', () => document.body.classList.remove('overlay'));
+
+$('src').onchange();
+</script>
+</body>
+</html>
